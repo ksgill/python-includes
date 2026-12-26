@@ -403,6 +403,25 @@ def test_ordinary_non_ascii_text_survives(capsys: pytest.CaptureFixture[str]) ->
     assert "café \u05e9\u05dc\u05d5\u05dd \u2603" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("text", ["74% retained", "100%", "%s %d %(name)s", "%%", "50% of 20%"])
+def test_a_percent_sign_in_a_message_is_printed_as_it_is(
+    text: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The message is data, never a format string: v1.3.1 built the line with
+    # the % operator and raised TypeError on the first of these.
+    log.set_verbosity(2)
+    for write in (log.debug, log.info, log.success, log.warn, log.error):
+        write(text)
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 5
+    assert all(line.endswith(f"] {text}") for line in lines)
+
+    # The coloured form is built from the same message.
+    monkeypatch.setattr(log, "use_colour", lambda _stream: True)
+    log.warn(text)
+    assert capsys.readouterr().err.rstrip("\n").endswith(f"[WARN]\033[0m {text}")
+
+
 # --------------------------------------------------------------------------
 # the shared -v / -q options
 # --------------------------------------------------------------------------

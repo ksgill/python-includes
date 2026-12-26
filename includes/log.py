@@ -188,8 +188,8 @@ def _abandon(stream: TextIO) -> None:
 def _log(colour: str, label: str, stream: TextIO | None, message: str, min_level: int) -> None:
     if stream is sys.stderr and _verbosity < min_level:
         return
-    body = f"{_stamp()} %s {_sanitize(message)}"
-    _status(stream, body % f"[{label}]", body % f"{colour}[{label}]{_RST}")
+    stamp, text = _stamp(), _sanitize(message)
+    _status(stream, f"{stamp} [{label}] {text}", f"{stamp} {colour}[{label}]{_RST} {text}")
 
 
 def info(message: str) -> None:
