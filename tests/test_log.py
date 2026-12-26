@@ -8,8 +8,13 @@ stderr.
 from __future__ import annotations
 
 import argparse
+import io
+import os
 import re
+import subprocess
+import sys
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
@@ -473,3 +478,143 @@ def test_apply_verbosity_sets_the_module_level_and_returns_it(
 
     assert log.apply_verbosity(_parser().parse_args([])) == log.INFO
     assert log._verbosity == log.INFO
+
+
+# --------------------------------------------------------------------------
+# A status line that cannot be written is dropped; emit() still raises
+# --------------------------------------------------------------------------
+
+_ROOT = Path(__file__).resolve().parent.parent
+
+_ALL_STATUS = (
+    "log.set_verbosity(log.DEBUG); log.debug('d'); log.info('i'); log.success('s'); "
+    "log.warn('w'); log.error('e'); log.section('t'); "
+)
+
+
+def _run_with_dead_pipe(code: str, *, dead: str) -> subprocess.CompletedProcess[str]:
+    """Run *code* with stderr or stdout a pipe nobody reads any more."""
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    other = "stdout" if dead == "stderr" else "stderr"
+    try:
+        return subprocess.run(
+            [sys.executable, "-c", "from includes import log; " + code],
+            cwd=_ROOT,
+            text=True,
+            timeout=30,
+            check=False,
+            **{dead: write_end, other: subprocess.PIPE},  # type: ignore[call-overload]
+        )
+    finally:
+        os.close(write_end)
+
+
+def test_status_lines_to_a_pipe_with_no_reader_are_dropped_and_the_tool_carries_on(
+    tmp_path: Path,
+) -> None:
+    marker = tmp_path / "cleanup-ran"
+    code = (
+        _ALL_STATUS
+        + f"open({str(marker)!r}, 'w').write('yes'); log.info('after'); log.emit('result')"
+    )
+    proc = _run_with_dead_pipe(code, dead="stderr")
+    assert proc.returncode == 0
+    assert marker.read_text() == "yes"
+    assert proc.stdout == "result\n"
+
+
+def test_the_exit_status_the_tool_chose_survives_a_dead_stderr() -> None:
+    # The dropped line must not be left in the buffer for the interpreter's
+    # flush at exit to fail on: that failure turns the status into 120.
+    proc = _run_with_dead_pipe("log.info('i'); raise SystemExit(7)", dead="stderr")
+    assert proc.returncode == 7
+
+
+def test_stdout_sharing_the_dead_pipe_is_not_silenced() -> None:
+    # `tool 2>&1 | reader`, reader gone: status lines are dropped, the report
+    # still fails.
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    try:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; from includes import log; log.info('i'); "
+                "log.emit('result'); sys.stdout.flush()",
+            ],
+            cwd=_ROOT,
+            stdout=write_end,
+            stderr=subprocess.STDOUT,
+            timeout=30,
+            check=False,
+        )
+    finally:
+        os.close(write_end)
+    assert proc.returncode != 0
+
+
+def test_die_with_no_reader_on_stderr_still_exits_1(tmp_path: Path) -> None:
+    marker = tmp_path / "reached"
+    code = f"log.die('fatal'); open({str(marker)!r}, 'w').write('no')"
+    proc = _run_with_dead_pipe(code, dead="stderr")
+    assert proc.returncode == 1
+    assert not marker.exists()
+
+
+def test_emit_to_a_pipe_with_no_reader_still_fails_the_tool(tmp_path: Path) -> None:
+    marker = tmp_path / "reached"
+    code = (
+        "import sys; log.emit('result'); sys.stdout.flush(); "
+        f"open({str(marker)!r}, 'w').write('no')"
+    )
+    proc = _run_with_dead_pipe(code, dead="stdout")
+    assert proc.returncode != 0
+    assert "BrokenPipeError" in proc.stderr
+    assert not marker.exists()
+
+
+def test_status_lines_to_a_closed_stderr_are_dropped(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    closed = io.StringIO()
+    closed.close()
+    monkeypatch.setattr(sys, "stderr", closed)
+    log.set_verbosity(log.DEBUG)
+    log.debug("d")
+    log.info("i")
+    log.warn("w")
+    log.error("e")
+    log.section("t")
+    with pytest.raises(SystemExit) as exc:
+        log.die("fatal")
+    assert exc.value.code == 1
+    assert capsys.readouterr().out == ""
+
+
+def test_status_lines_with_no_stderr_at_all_do_not_land_on_stdout(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Python starts with sys.stderr = None when fd 2 is closed, and
+    # print(file=None) writes to stdout.
+    monkeypatch.setattr(sys, "stderr", None)
+    log.set_verbosity(log.DEBUG)
+    log.info("i")
+    log.error("e")
+    log.section("t")
+    assert capsys.readouterr().out == ""
+
+
+def test_process_started_without_stderr_keeps_stdout_clean() -> None:
+    code = "from includes import log; log.info('i'); log.section('t'); log.emit('result')"
+    proc = subprocess.run(
+        ["sh", "-c", 'exec "$0" -c "$1" 2>&-', sys.executable, code],
+        cwd=_ROOT,
+        stdout=subprocess.PIPE,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert proc.returncode == 0
+    assert proc.stdout == "result\n"

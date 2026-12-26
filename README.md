@@ -10,7 +10,7 @@ Python 3.11+, standard library only.
 
 | | |
 |---|---|
-| `includes/log.py` | Logging and reporting: timestamped status to stderr, colour gated on tty / `NO_COLOR` / `TERM=dumb`, four verbosity tiers, control characters stripped from every status message, `emit()` for undecorated stdout. |
+| `includes/log.py` | Logging and reporting: timestamped status to stderr, colour gated on tty / `NO_COLOR` / `TERM=dumb`, four verbosity tiers, control characters stripped from every status message, a status line that cannot be written is dropped rather than raised, `emit()` for undecorated stdout. |
 | `vendor-sync` | Copies pinned modules into a tool, or checks that the copies are current. |
 | `.github/workflows/python-ci.yml` | Reusable workflow: `ruff check`, `ruff format --check`, `mypy` (strict), `pytest` on a version matrix, a vendored-file drift check, and a bare-checkout smoke test. |
 | `pyproject.toml` | This repository's configuration, and the template for a consumer's. |

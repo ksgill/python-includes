@@ -24,6 +24,13 @@ that should be quiet by default can instead pass the count straight to
 Every status message has control characters stripped before it is printed (see
 `_sanitize`). Redacting secrets is the caller's job: this module prints what it
 is given.
+
+A status line never changes what the tool does. When stderr cannot take it --
+the reader of the pipe has gone, the stream is closed, or the process was
+started without one -- the line is dropped and the caller carries on, so a
+cleanup path that reports its progress still runs to its end. `emit()` is the
+opposite on purpose: a tool whose output cannot be written has failed, and the
+error is raised.
 """
 
 from __future__ import annotations
@@ -133,11 +140,56 @@ def _stamp() -> str:
     return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _log(colour: str, label: str, stream: TextIO, message: str, min_level: int) -> None:
+def _status(stream: TextIO | None, text: str, coloured: str | None = None) -> None:
+    """Write one status line to *stream*, or drop it if the stream cannot take it.
+
+    *coloured* is the same line with escape sequences, used when the stream is
+    a terminal. A missing stream (Python sets sys.stderr to None when file
+    descriptor 2 is closed at startup, and print(file=None) would then write
+    to stdout, the data channel), a closed one (ValueError) and a failed write
+    (OSError: the reader of the pipe has gone, the terminal has been closed)
+    all end the same way: nothing is written and nothing is raised.
+    """
+    if stream is None:
+        return
+    try:
+        line = coloured if coloured is not None and use_colour(stream) else text
+        print(line, file=stream, flush=True)
+    except ValueError:
+        return
+    except OSError:
+        _abandon(stream)
+
+
+def _abandon(stream: TextIO) -> None:
+    """Point the file descriptor of a stream that can no longer be written at /dev/null.
+
+    The line that failed is still in the stream's buffer, and every later
+    flush would fail on it again. The interpreter's own flush at exit is one of
+    them, and a failure there replaces the tool's exit status with 120. With the
+    descriptor on /dev/null the buffer drains, later lines go the same way, and
+    the tool exits with the status it chose. Only this one descriptor changes:
+    a stdout that shares the dead pipe (`2>&1`) is left alone, so `emit()`
+    still fails. A stream with no descriptor of its own is left as it is.
+    """
+    try:
+        fd = stream.fileno()
+        devnull = os.open(os.devnull, os.O_WRONLY)
+    except (OSError, ValueError):
+        return
+    try:
+        os.dup2(devnull, fd)
+    except OSError:
+        pass
+    finally:
+        os.close(devnull)
+
+
+def _log(colour: str, label: str, stream: TextIO | None, message: str, min_level: int) -> None:
     if stream is sys.stderr and _verbosity < min_level:
         return
-    prefix = f"{colour}[{label}]{_RST}" if use_colour(stream) else f"[{label}]"
-    print(f"{_stamp()} {prefix} {_sanitize(message)}", file=stream, flush=True)
+    body = f"{_stamp()} %s {_sanitize(message)}"
+    _status(stream, body % f"[{label}]", body % f"{colour}[{label}]{_RST}")
 
 
 def info(message: str) -> None:
@@ -164,7 +216,7 @@ def section(title: str) -> None:
     if _verbosity < INFO:
         return
     safe = _sanitize(title)
-    print(f"\n{'=' * 68}\n  {safe}\n{'=' * 68}", file=sys.stderr, flush=True)
+    _status(sys.stderr, f"\n{'=' * 68}\n  {safe}\n{'=' * 68}")
 
 
 def die(message: str) -> NoReturn:
