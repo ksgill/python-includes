@@ -36,7 +36,16 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
+      # actions/checkout runs `git init` and then fetches by commit id, so a
+      # repository with SHA-256 object names needs git told before the init:
+      # without this the fetch fails with "couldn't find remote ref". Scoped
+      # to the checkout step, so a `git init` in a later step (a test rig)
+      # keeps git's own default.
+      - id: objfmt
+        run: echo "hash=$([[ ${#GITHUB_SHA} -eq 64 ]] && echo sha256 || echo sha1)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+        env:
+          GIT_DEFAULT_HASH: ${{ steps.objfmt.outputs.hash }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         with:
           python-version: "3.14"
@@ -54,7 +63,11 @@ jobs:
       matrix:
         python-version: ${{ fromJSON(inputs.python-versions) }}
     steps:
+      - id: objfmt   # see the first job: SHA-256 repositories
+        run: echo "hash=$([[ ${#GITHUB_SHA} -eq 64 ]] && echo sha256 || echo sha1)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+        env:
+          GIT_DEFAULT_HASH: ${{ steps.objfmt.outputs.hash }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         with:
           python-version: ${{ matrix.python-version }}
@@ -67,7 +80,11 @@ jobs:
     if: inputs.vendor
     runs-on: ubuntu-latest
     steps:
+      - id: objfmt   # see the first job: SHA-256 repositories
+        run: echo "hash=$([[ ${#GITHUB_SHA} -eq 64 ]] && echo sha256 || echo sha1)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+        env:
+          GIT_DEFAULT_HASH: ${{ steps.objfmt.outputs.hash }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         with:
           python-version: "3.11"
@@ -88,7 +105,11 @@ jobs:
     if: inputs.smoke != ''
     runs-on: ubuntu-latest
     steps:
+      - id: objfmt   # see the first job: SHA-256 repositories
+        run: echo "hash=$([[ ${#GITHUB_SHA} -eq 64 ]] && echo sha256 || echo sha1)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+        env:
+          GIT_DEFAULT_HASH: ${{ steps.objfmt.outputs.hash }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         with:
           python-version: "3.11"
